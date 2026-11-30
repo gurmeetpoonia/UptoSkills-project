@@ -170,8 +170,85 @@ def verification_label(email: str, email_status: str, matched_hr: bool) -> str:
     return NOT_DISCLOSED
 
 
-def lead_confidence(lead: Dict) -> tuple:
-    """How sure we are that this lead can be reached."""
+DEFAULT_CUTOFFS = (70, 40)  # (high_cut, low_cut) used when a batch is too small to adapt
+
+
+def batch_cutoffs(scores) -> Tuple[int, int]:
+    """Score cutoffs that adapt to one uploaded batch. Returns (high_cut, low_cut).
+
+    high_cut = 70th percentile of the batch, clamped to 60-80
+    low_cut  = 30th percentile of the batch, clamped to 30-50
+    Fewer than 5 scores -> the fixed defaults (70, 40).
+    """
+    vals = sorted(int(s) for s in scores if isinstance(s, (int, float)))
+    if len(vals) < 5:
+        return DEFAULT_CUTOFFS
+
+    def pct(p):
+        return vals[min(len(vals) - 1, int(round((len(vals) - 1) * p)))]
+
+    return max(60, min(80, pct(0.70))), max(30, min(50, pct(0.30)))
+
+
+def lead_confidence(lead: Dict, score=None, cutoffs=None) -> tuple:
+    """How sure we are that this lead can be reached.
+
+    Contact quality sets the level (email / name / phone). When a score is given it can only
+    LOWER that level, never raise it:
+        score >= high_cut          -> level kept
+        low_cut <= score < high_cut -> capped at "medium"
+        score <  low_cut           -> "weak" (shown as Low)
+    A phone-only ("low") or unusable ("none") lead is never changed by the score.
+    """
+    level, why = _contact_confidence(lead)
+    if score is None or level in ("none", "low"):
+        return level, why
+    try:
+        score = float(score)
+    except (TypeError, ValueError):
+        return level, why
+    high_cut, low_cut = cutoffs or DEFAULT_CUTOFFS
+    if score < low_cut:
+        return "weak", f"Contact looks usable but the lead score is only {score:.0f} (below {low_cut}). {why}"
+    if score < high_cut and level == "high":
+        return "medium", f"Score {score:.0f} is below {high_cut}, so confidence is capped at Medium. {why}"
+    return level, why
+
+
+# Each level keeps its own band, so the number never disagrees with the badge it sits next to.
+CONFIDENCE_BANDS = {"high": (75, 100), "medium": (50, 74), "weak": (25, 49), "low": (10, 40), "none": (0, 0)}
+
+
+def confidence_score(lead: Dict, level=None, score=None) -> int:
+    """0-100 version of lead_confidence. Built only from facts we have:
+        valid personal email 50 (published HR mailbox 35) + named contact 20 + valid mobile 15
+        + matched by URL (not company only) 10 + up to 5 from the lead score (when given) = 0-100.
+    That number is then placed inside the level's band (High 75-100, Medium 50-74, ...), in proportion,
+    so two leads of the same level still differ, and the number never disagrees with the badge.
+    """
+    if level is None:
+        level, _ = lead_confidence(lead, score=score)
+    lo, hi = CONFIDENCE_BANDS.get(level, (0, 0))
+    if hi == 0:
+        return 0
+    email_status = validate_email(lead.get("HR EMAIL"))
+    kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""
+    points = 50 if kind == "personal" else 35 if kind == "hr_mailbox" else 0
+    name = str(lead.get("HR NAME") or "").strip()
+    if not is_blank(name) and not name.upper().startswith(("HR —", "HR -", "HR –")):  # "HR — Company" is a placeholder
+        points += 20
+    if validate_phone(lead.get("HR PHONE"))[0] == "Valid":
+        points += 15
+    if kind and lead.get("HR MATCH") != "company":
+        points += 10
+    try:
+        points += min(5, max(0.0, float(score)) / 20)
+    except (TypeError, ValueError):
+        pass
+    return int(round(lo + (hi - lo) * max(0.0, min(100.0, points)) / 100))
+
+
+def _contact_confidence(lead: Dict) -> tuple:
     email_status = validate_email(lead.get("HR EMAIL"))
     kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""
     named = not is_blank(lead.get("HR NAME"))
@@ -189,6 +266,8 @@ def lead_confidence(lead: Dict) -> tuple:
     if phone_ok:
         return "low", "Valid mobile only: usable for follow-up calls, not for the CRM"
     return "none", "No usable email or mobile"
+
+
 def score_lead(lead: Dict) -> int:
     """0-100. Contact quality dominates: a lead nobody can reach is not a good lead."""
     score = 0
