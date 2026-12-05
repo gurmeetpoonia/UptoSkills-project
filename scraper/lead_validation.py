@@ -50,6 +50,9 @@ DUMMY_NUMBERS = {
 
 _LOCAL_RE = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+")
 _LABEL_RE = re.compile(r"[A-Za-z0-9-]+")
+# STD landline written with its area code split off, e.g. "080-4455-6677" or "(011) 2345 6789".
+# Area codes starting with 9 do not exist, so "09876-543210" is still read as a mobile with a trunk 0.
+_LANDLINE_RE = re.compile(r"^\(?0(?![09])\d{2,4}\)?[\s.-]+\d")
 
 
 def is_blank(value) -> bool:
@@ -82,6 +85,15 @@ def validate_email(value) -> str:
 
     if not _LOCAL_RE.fullmatch(local):
         return "Invalid"
+
+    if local.startswith(".") or local.endswith(".") or ".." in local:
+        return "Invalid"
+
+    if not domain.isascii():  # internationalised domain (café-example.fr): check its punycode form
+        try:
+            domain = domain.encode("idna").decode("ascii")
+        except UnicodeError:
+            return "Invalid"
 
     labels = domain.split(".")
     if any(
@@ -138,6 +150,12 @@ def validate_phone(value) -> Tuple[str, str]:
     else:
         raw = str(value).strip()
 
+    if re.fullmatch(r"\d+\.0+", raw):  # Excel / pandas wrote the number as "9812345678.0"
+        raw = raw.split(".")[0]
+
+    if _LANDLINE_RE.match(raw):
+        return "Invalid", ""  # a landline is not a mobile
+
     digits = re.sub(r"\D", "", raw)
 
     if digits.startswith("0091"):
@@ -157,6 +175,44 @@ def validate_phone(value) -> Tuple[str, str]:
         return "Invalid", ""
 
     return "Valid", "+91" + digits
+
+
+def phone_identity(value) -> str:
+    """+91 number to use when matching duplicates; '' unless the phone is Valid.
+
+    Dummy and invalid numbers must never make two different people look like duplicates.
+    """
+    status, normalized = validate_phone(value)
+    return normalized if status == "Valid" else ""
+
+
+def email_identity(value) -> str:
+    """Lower-cased email to use when matching duplicates; '' unless the email is Valid.
+
+    AARAV.MEHTA@NORTHSTAR.IO and aarav.mehta@northstar.io are the same person.
+    """
+    return str(value).strip().lower() if validate_email(value) == "Valid" else ""
+
+
+def lead_dedupe_key(lead: Dict) -> str:
+    """Key for dropping duplicate leads: email, else a Valid mobile, else job URL, else company.
+
+    "Not Disclosed" is never a key (it used to make every lead without an email look like ONE lead),
+    and dummy phone numbers never match, so two different people are not merged by accident.
+    """
+    email = lead.get("HR EMAIL")
+    if not is_blank(email):
+        return "email:" + str(email).strip().lower()
+    phone = phone_identity(lead.get("HR PHONE"))
+    if phone:
+        return "phone:" + phone
+    url = lead.get("JOB URL")
+    if not is_blank(url):
+        return "url:" + str(url).strip().lower()
+    company = lead.get("COMPANY")
+    return "" if is_blank(company) else "company:" + str(company).strip().lower()
+
+
 def verification_label(email: str, email_status: str, matched_hr: bool) -> str:
     """Text the CRM controller understands (it skips 'generic email' and 'Not Disclosed')."""
     if email_status == "Valid" and email_kind(email) == "hr_mailbox":
@@ -216,7 +272,7 @@ def lead_confidence(lead: Dict, score=None, cutoffs=None) -> tuple:
 
 
 # Each level keeps its own band, so the number never disagrees with the badge it sits next to.
-CONFIDENCE_BANDS = {"high": (75, 100), "medium": (50, 74), "weak": (25, 49), "low": (10, 40), "none": (0, 0)}
+CONFIDENCE_BANDS = {"high": (75, 100), "medium": (50, 74), "weak": (25, 49), "low": (10, 24), "none": (0, 0)}
 
 
 def confidence_score(lead: Dict, level=None, score=None) -> int:
