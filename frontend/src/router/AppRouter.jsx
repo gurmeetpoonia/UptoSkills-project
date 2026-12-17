@@ -3,6 +3,7 @@ import {
   BrowserRouter, Routes, Route, Navigate, useLocation,
 } from "react-router-dom";
 import Unsubscribe from "../pages/Auth/Unsubscribe";
+import ReportSpam from "../pages/Auth/ReportSpam";
 import SuppressionList from "../pages/Dashboard/SuppressionList";
 import ErrorBoundary from "../ErrorBoundary";
 import { useAuth } from "@/context/AuthContext";
@@ -53,6 +54,7 @@ import Contracts from "../pages/Dashboard/Contracts";
 import Tickets from "../pages/Dashboard/Tickets";
 import Surveys from "../pages/Dashboard/Surveys";
 import Campaigns from "../pages/Dashboard/Campaigns";
+import Inbox from "../pages/Dashboard/Inbox";
 import KB from "../pages/Dashboard/KB";
 import HealthScores from "../pages/Dashboard/HealthScores";
 import AIInsights from "../pages/Dashboard/AIInsights";
@@ -92,6 +94,7 @@ const App = () => (
         <Route path="/admin-login" element={<ErrorBoundary><AdminLogin /></ErrorBoundary>} />
         <Route path="/invite/accept" element={<ErrorBoundary><AcceptInvite /></ErrorBoundary>} />
         <Route path="/unsubscribe" element={<ErrorBoundary><Unsubscribe /></ErrorBoundary>} />
+        <Route path="/report-spam" element={<ErrorBoundary><ReportSpam /></ErrorBoundary>} />
 
         <Route element={<RequireAuth><ErrorBoundary><DashboardLayout /></ErrorBoundary></RequireAuth>}>
           <Route path="/dashboard" element={<Dashboard />} />
@@ -132,6 +135,7 @@ const App = () => (
           <Route path="/tickets" element={<Tickets />} />
           <Route path="/surveys" element={<Surveys />} />
           <Route path="/campaigns" element={<Campaigns />} />
+          <Route path="/inbox" element={<Inbox />} />
           <Route path="/kb" element={<KB />} />
           <Route path="/health-scores" element={<HealthScores />} />
           <Route path="/ai-insights" element={<AIInsights />} />
